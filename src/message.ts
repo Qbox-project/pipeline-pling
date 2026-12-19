@@ -17,7 +17,11 @@ import {
   resolveRepositoryDisplayName,
   withGitHubAvatarSize,
 } from './github.js';
-import { sanitizeWebhookUsername, DEFAULT_MAX_TEXT_LENGTH } from './activity.js';
+import {
+  DEFAULT_MAX_TEXT_LENGTH,
+  hideTextUrls,
+  sanitizeWebhookUsername,
+} from './activity.js';
 import {
   ANONYMOUS_AVATAR_URL,
   IS_COMPONENTS_V2,
@@ -46,13 +50,12 @@ export function buildBranchUrl(repoHtmlUrl: string, branch: string): string {
   return `${repoUrl}/tree/${encodedBranch}`;
 }
 
-export function resolveUsername(user: GitHubUser): string | undefined {
-  if (user.username) {
-    return GITHUB_USERNAME_REGEX.test(user.username) ? user.username : undefined;
-  }
+function getCommitLogin(user: GitHubUser): string | undefined {
+  return user.username || user.email?.match(NOREPLY_EMAIL_REGEX)?.[1];
+}
 
-  const match = user.email.match(NOREPLY_EMAIL_REGEX);
-  const username = match?.[1];
+export function resolveUsername(user: GitHubUser): string | undefined {
+  const username = getCommitLogin(user);
   return username && GITHUB_USERNAME_REGEX.test(username) ? username : undefined;
 }
 
@@ -61,7 +64,8 @@ function isUserInAnonList(user: GitHubUser, anonUsers: string[]): boolean {
     return false;
   }
 
-  const username = resolveUsername(user);
+  // Privacy rules also cover bot logins, which cannot be used in profile links.
+  const username = getCommitLogin(user);
   return username !== undefined && anonUsers.includes(username.toLowerCase());
 }
 
@@ -483,7 +487,7 @@ export function buildDiscordMessage(
   const commits = payload.commits;
   const maxCommits =
     options.maxCommits ?? (compactMode ? commits.length : DEFAULT_MAX_COMMITS);
-  const hasAnonymous = commits.some((commit) =>
+  const hasAnonymous = options.hidePushLinks || commits.some((commit) =>
     isCommitFullyAnonymous(commit, anonKeyword, fullAnonUsers),
   );
 
@@ -539,7 +543,9 @@ export function buildDiscordMessage(
       },
     ];
 
-  if (!hasAnonymous && !hideLinks) {
+  if (hideLinks) {
+    hideTextUrls(containerComponents);
+  } else if (!hasAnonymous) {
     containerComponents.push({
       type: 1,
       components: [

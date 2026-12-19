@@ -252,6 +252,15 @@ describe('buildPullRequestMessage', () => {
     expect(eventMessage.components[0].accent_color).toBe(0x111111);
   });
 
+  it('masks web URLs in pull request titles and bodies when links are hidden', () => {
+    const payload = makePayload();
+    payload.pull_request.title = 'Update HTTP://example.com/a';
+    payload.pull_request.body = 'Read www.example.com/b';
+    const text = textContents(buildPullRequestMessage(payload, { hideLinks: true })).join('\n');
+    expect(text).not.toContain('example.com');
+    expect(text).toContain('Read …');
+  });
+
   it('supports compact and link-free cards', () => {
     const message = buildPullRequestMessage(makePayload(), {
       compactMode: true,
@@ -297,7 +306,20 @@ describe('buildPullRequestMessage', () => {
 
     expect(serialized).toContain('Anonymous');
     expect(serialized).not.toContain('github.com/contributor');
+    expect(serialized).not.toContain('contributor:feature/notifications');
+    expect(serialized).toContain('feature/notifications');
     expect(message.avatar_url).toBe(ANONYMOUS_AVATAR_URL);
+  });
+
+  it('masks the qualified fork owner even if the PR author is different', () => {
+    const payload = makePayload();
+    payload.pull_request.head.label = 'PrivateOwner:feature/notifications';
+    const message = buildPullRequestMessage(payload, { fullAnonUsers: ['privateowner'] });
+    expect(JSON.stringify(message)).not.toContain('PrivateOwner');
+    expect(JSON.stringify(message)).toContain('feature/notifications');
+    expect(shouldSkipPullRequest(payload, true, undefined, {
+      headAllowlist: ['PrivateOwner:feature/**'],
+    })).toBeUndefined();
   });
 
   it('fully redacts pull requests created by full-anon users', () => {

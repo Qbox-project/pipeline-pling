@@ -1,6 +1,12 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag matching package.json, for example v1.5.1
+        type: string
+        required: true
   release:
     types: [published]
 
@@ -9,16 +15,16 @@ permissions:
 
 concurrency:
   group: release-${{ github.repository }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
-  build-and-tag:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,47 +32,34 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Validate release tag
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-          EXPECTED_TAG="v${PACKAGE_VERSION}"
-
-          if [[ "$RELEASE_TAG" != "$EXPECTED_TAG" ]]; then
-            echo "::error::Release tag ${RELEASE_TAG} does not match package version ${PACKAGE_VERSION}; expected ${EXPECTED_TAG}."
-            exit 1
-          fi
-
       - run: npm ci
-
       - run: npm run check
+      - run: node --check dist/index.js
 
-      - name: Commit dist to release tag
+      - name: Tag the verified bundle and create a draft
         env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/release.mjs prepare
+
+  promote:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      # Run the promotion logic from the default branch. Read the release as data.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Advance the stable major tag
+        env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f dist/index.js
-
-          if git diff --cached --quiet; then
-            echo "dist/index.js is already current for ${RELEASE_TAG}."
-          else
-            git commit -m "build: add dist for ${RELEASE_TAG}"
-          fi
-
-          git tag -f "$RELEASE_TAG"
-          git push origin "$RELEASE_TAG" --force
-
-          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-          MAJOR_TAG="v${PACKAGE_VERSION%%.*}"
-          NEWEST_TAG="$(git tag --list "${MAJOR_TAG}.*" --sort=-v:refname | head -n1)"
-
-          if [[ "$RELEASE_TAG" != "$NEWEST_TAG" ]]; then
-            echo "::notice::Leaving ${MAJOR_TAG} unchanged; newest release in this major series is ${NEWEST_TAG}, not ${RELEASE_TAG}."
-            exit 0
-          fi
-
-          git tag -f "$MAJOR_TAG"
-          git push origin "$MAJOR_TAG" --force
+        run: node scripts/release.mjs promote

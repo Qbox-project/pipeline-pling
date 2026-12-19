@@ -20,11 +20,13 @@ import {
 import {
   parseActionList,
   parseBranchList,
+  parseLabelList,
   parseUsernameList,
 } from './inputs.js';
 import {
   buildDiscordMessage,
   filterSilentCommits,
+  isCommitFullyAnonymous,
   parseBranch,
   shouldSkipPush,
 } from './message.js';
@@ -180,10 +182,12 @@ function parsePullRequestSizeThresholds(
     return [...DEFAULT_PULL_REQUEST_SIZE_THRESHOLDS];
   }
 
-  const values = input.split(',').map((entry) => Number(entry.trim()));
+  const entries = input.split(',').map((entry) => entry.trim());
+  const values = entries.map(Number);
   if (
-    values.length !== 3 ||
-    values.some((value) => !Number.isInteger(value) || value < 0) ||
+    entries.length !== 3 ||
+    entries.some((entry) => !/^\d+$/.test(entry)) ||
+    !values.every(Number.isSafeInteger) ||
     !(values[0] < values[1] && values[1] < values[2])
   ) {
     core.warning(
@@ -197,7 +201,6 @@ function parsePullRequestSizeThresholds(
 
 interface SharedInputs {
   skipBots: boolean;
-  webhookUrl: string;
   threadId?: string;
   useSenderAvatar: boolean;
   useRepoUsername: boolean;
@@ -224,7 +227,6 @@ function getBooleanInputOrDefault(name: string, defaultValue: boolean): boolean 
 function readSharedInputs(eventName: string): SharedInputs {
   return {
     skipBots: getBooleanInputOrDefault('skip-bots', true),
-    webhookUrl: core.getInput('webhook-url', { required: true }),
     threadId: core.getInput('thread-id') || undefined,
     useSenderAvatar: getBooleanInputOrDefault('use-sender-avatar', true),
     useRepoUsername: getBooleanInputOrDefault('use-repo-username', true),
@@ -237,12 +239,15 @@ function readSharedInputs(eventName: string): SharedInputs {
   };
 }
 
+function readWebhookUrl(override?: string): string {
+  const defaultUrl = core.getInput('webhook-url', { required: true });
+  return override || defaultUrl;
+}
+
 async function runPullRequest(
   payload: PullRequestPayload,
   inputs: SharedInputs,
 ): Promise<void> {
-  const webhookUrl =
-    core.getInput('pull-request-webhook-url') || inputs.webhookUrl;
   const threadId =
     core.getInput('pull-request-thread-id') || inputs.threadId;
   const actions = parsePullRequestActions(core.getInput('pull-request-actions'));
@@ -260,10 +265,10 @@ async function runPullRequest(
     headDenylist: parseBranchList(
       core.getInput('pull-request-head-denylist'),
     ),
-    labelAllowlist: parseActionList(
+    labelAllowlist: parseLabelList(
       core.getInput('pull-request-label-allowlist'),
     ),
-    labelDenylist: parseActionList(
+    labelDenylist: parseLabelList(
       core.getInput('pull-request-label-denylist'),
     ),
   });
@@ -272,6 +277,7 @@ async function runPullRequest(
     return;
   }
 
+  const webhookUrl = readWebhookUrl(core.getInput('pull-request-webhook-url'));
   const message = buildPullRequestMessage(payload, {
     accentColor: inputs.accentColor,
     useSenderAvatar: inputs.useSenderAvatar,
@@ -298,10 +304,10 @@ async function runPullRequest(
     eventColors: parseEventColors(core.getInput('event-colors'), (message) =>
       core.warning(message),
     ),
-    labelColorPriority: parseActionList(
+    labelColorPriority: parseLabelList(
       core.getInput('label-color-priority'),
     ),
-    redactLabels: parseActionList(core.getInput('redact-labels')),
+    redactLabels: parseLabelList(core.getInput('redact-labels'), { matchLiteral: true }),
   });
 
   core.info(
@@ -321,18 +327,18 @@ async function runIssue(
   payload: IssuesPayload,
   inputs: SharedInputs,
 ): Promise<void> {
-  const webhookUrl = core.getInput('issue-webhook-url') || inputs.webhookUrl;
   const threadId = core.getInput('issue-thread-id') || inputs.threadId;
   const actions = parseIssueActions(core.getInput('issue-actions'));
   const skipReason = shouldSkipIssue(payload, inputs.skipBots, actions, {
-    labelAllowlist: parseActionList(core.getInput('issue-label-allowlist')),
-    labelDenylist: parseActionList(core.getInput('issue-label-denylist')),
+    labelAllowlist: parseLabelList(core.getInput('issue-label-allowlist')),
+    labelDenylist: parseLabelList(core.getInput('issue-label-denylist')),
   });
   if (skipReason) {
     core.info(skipReason);
     return;
   }
 
+  const webhookUrl = readWebhookUrl(core.getInput('issue-webhook-url'));
   const message = buildIssueMessage(payload, {
     accentColor: inputs.accentColor,
     useSenderAvatar: inputs.useSenderAvatar,
@@ -356,10 +362,10 @@ async function runIssue(
     eventColors: parseEventColors(core.getInput('event-colors'), (message) =>
       core.warning(message),
     ),
-    labelColorPriority: parseActionList(
+    labelColorPriority: parseLabelList(
       core.getInput('label-color-priority'),
     ),
-    redactLabels: parseActionList(core.getInput('redact-labels')),
+    redactLabels: parseLabelList(core.getInput('redact-labels'), { matchLiteral: true }),
   });
 
   core.info(
@@ -402,6 +408,12 @@ async function runPush(
     return;
   }
 
+  const webhookUrl = readWebhookUrl();
+  // Branch and compare links cover the entire push, including omitted commits.
+  const hidePushLinks = visibleCommits.length < payload.commits.length &&
+    payload.commits.some((commit) =>
+      isCommitFullyAnonymous(commit, anonKeyword, inputs.fullAnonUsers),
+    );
   const notificationPayload: PushPayload = {
     ...payload,
     commits: visibleCommits,
@@ -417,6 +429,7 @@ async function runPush(
 
   const message = buildDiscordMessage(notificationPayload, {
     anonKeyword,
+    hidePushLinks,
     accentColor: resolvedAccentColor,
     useSenderAvatar: inputs.useSenderAvatar,
     useRepoUsername: inputs.useRepoUsername,
@@ -432,7 +445,7 @@ async function runPush(
   );
 
   await sendDiscordWebhook({
-    webhookUrl: inputs.webhookUrl,
+    webhookUrl,
     message,
     threadId: inputs.threadId,
   });

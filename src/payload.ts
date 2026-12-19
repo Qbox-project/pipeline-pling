@@ -57,16 +57,23 @@ function isOptionalNumber(value: unknown): boolean {
   return value === undefined || typeof value === 'number';
 }
 
+function isCommitUser(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.name) &&
+    isNullableString(value.email) &&
+    (value.username === undefined || isString(value.username))
+  );
+}
+
 function isPushCommit(value: unknown): boolean {
   return (
     isRecord(value) &&
     isString(value.id) &&
     isString(value.message) &&
     isString(value.url) &&
-    isRecord(value.author) &&
-    isString(value.author.name) &&
-    isString(value.author.email) &&
-    (value.author.username === undefined || isString(value.author.username))
+    isCommitUser(value.author) &&
+    (value.committer === undefined || isCommitUser(value.committer))
   );
 }
 
@@ -152,7 +159,7 @@ export function isIssuesPayload(value: unknown): value is IssuesPayload {
       issue.type === null ||
       (isRecord(issue.type) &&
         isString(issue.type.name) &&
-        (issue.type.color === undefined || isString(issue.type.color)))) &&
+        (issue.type.color === undefined || isNullableString(issue.type.color)))) &&
     isOptionalNumber(issue.comments)
   );
 }

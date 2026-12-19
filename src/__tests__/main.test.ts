@@ -331,6 +331,25 @@ describe('run', () => {
     });
   });
 
+  it.each([
+    ['pull_request_target', 'pull-request'],
+    ['issues', 'issue'],
+  ])('supports explicit thread resets for %s', async (event, key) => {
+    mocks.context.eventName = event;
+    mocks.context.payload = event === 'issues' ? makeIssuePayload() : makePullRequestPayload();
+    setInputs({
+      'thread-id': '123',
+      [key + '-webhook-url']: 'https://discord.invalid/other',
+      [key + '-thread-id']: 'none',
+    });
+    await run();
+    expect(mocks.sendDiscordWebhook).toHaveBeenCalledWith({
+      webhookUrl: 'https://discord.invalid/other',
+      threadId: 'none',
+      message: discordMessage,
+    });
+  });
+
   it('skips pull request activities outside the configured lifecycle actions', async () => {
     mocks.context.eventName = 'pull_request_target';
     mocks.context.payload = makePullRequestPayload({ action: 'synchronize' });
@@ -526,6 +545,27 @@ describe('run', () => {
     );
   });
 
+  it.each([',500,1000', '1e2,500,1000', '1.0,2,3', '0x10,20,30', '1,2,9007199254740992'])(
+    'rejects invalid PR thresholds %s',
+    async (value) => {
+      mocks.context.eventName = 'pull_request';
+      mocks.context.payload = makePullRequestPayload();
+      setInputs({ 'pull-request-size-thresholds': value });
+      await run();
+      expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('Invalid pull-request-size'));
+      expect(mocks.buildPullRequestMessage.mock.calls[0][1].sizeThresholds).toEqual([100, 500, 1000]);
+    },
+  );
+
+  it('accepts a zero first threshold and whitespace around decimal values', async () => {
+    mocks.context.eventName = 'pull_request';
+    mocks.context.payload = makePullRequestPayload();
+    setInputs({ 'pull-request-size-thresholds': '0, 10, 20' });
+    await run();
+    expect(mocks.buildPullRequestMessage.mock.calls[0][1].sizeThresholds).toEqual([0, 10, 20]);
+    expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
   it('clamps negative activity body limits to zero', async () => {
     const payload = makeIssuePayload();
     mocks.context.eventName = 'issues';
@@ -542,6 +582,60 @@ describe('run', () => {
       expect.objectContaining({ bodyMaxLength: 0 }),
     );
   });
+
+  it.each([
+    ['pull_request_target', 'pull-request'],
+    ['issues', 'issue'],
+  ])('handles literal commas in %s label rules', async (event, key) => {
+    const payload = makeIssuePayload();
+    const pr = makePullRequestPayload();
+    const labels = [{ name: 'Private, internal', color: 'cccccc' }];
+    payload.issue.labels = labels;
+    pr.pull_request.labels = labels;
+    mocks.context.eventName = event;
+    mocks.context.payload = event === 'issues' ? payload : pr;
+    const rules = '["Private, INTERNAL", "bug"]';
+    setInputs({
+      [key + '-label-allowlist']: rules,
+      'redact-labels': rules,
+      'label-color-priority': rules,
+    });
+    await run();
+    const build = event === 'issues' ? mocks.buildIssueMessage : mocks.buildPullRequestMessage;
+    expect(build.mock.calls[0][1]).toMatchObject({
+      redactLabels: ['private, internal', 'bug'],
+      labelColorPriority: ['private, internal', 'bug'],
+    });
+
+    setInputs({ [key + '-label-denylist']: rules });
+    await run();
+    expect(mocks.sendDiscordWebhook).toHaveBeenCalledOnce();
+  });
+
+  it('also redacts the full literal value of a plain comma list', async () => {
+    mocks.context.eventName = 'issues';
+    mocks.context.payload = makeIssuePayload();
+    setInputs({
+      'redact-labels': 'Private, internal',
+      'label-color-priority': '[bug], help wanted',
+    });
+    await run();
+    expect(mocks.buildIssueMessage.mock.calls[0][1]).toMatchObject({
+      redactLabels: ['private', 'internal', 'private, internal'],
+      labelColorPriority: ['[bug]', 'help wanted'],
+    });
+  });
+
+  it.each(['["private",', '["private", 123]', '[123]', '[null, "private"]'])(
+    'prevents delivery with malformed privacy rules %s',
+    async (value) => {
+      mocks.context.eventName = 'issues';
+      mocks.context.payload = makeIssuePayload();
+      setInputs({ 'redact-labels': value });
+      await expect(run()).rejects.toThrow('JSON label list');
+      expect(mocks.sendDiscordWebhook).not.toHaveBeenCalled();
+    },
+  );
 
   it('passes validated event and label colors to activity rendering', async () => {
     const payload = makeIssuePayload();
@@ -596,6 +690,7 @@ describe('run', () => {
 
     expect(mocks.buildDiscordMessage).toHaveBeenCalledWith(payload, {
       anonKeyword: '!private',
+      hidePushLinks: false,
       accentColor: 0xabcdef,
       useSenderAvatar: false,
       useRepoUsername: false,
@@ -630,6 +725,60 @@ describe('run', () => {
     const [renderedPayload] = mocks.buildDiscordMessage.mock.calls[0];
     expect(renderedPayload.commits).toEqual([visibleCommit]);
     expect(mocks.sendDiscordWebhook).toHaveBeenCalledOnce();
+  });
+
+  it('hides push links when a silent commit is also private', async () => {
+    const visible = makeCommit();
+    const hidden = makeCommit({
+      author: { name: 'Hidden', email: 'hidden@example.com', username: 'Hidden' },
+      message: 'private change\n\n!silent',
+    });
+    mocks.context.payload = makePayload({ commits: [visible, hidden] });
+    setInputs({ 'full-anon-users': 'hidden' });
+    const real = await vi.importActual<typeof import('../message.js')>('../message.js');
+    mocks.buildDiscordMessage.mockImplementationOnce(real.buildDiscordMessage);
+    await run();
+
+    const sent = JSON.stringify(mocks.sendDiscordWebhook.mock.calls[0][0].message);
+    expect(sent).not.toContain('/compare/');
+    expect(sent).not.toContain('/tree/');
+    expect(sent).not.toContain('private change');
+    expect(sent).toContain(visible.url);
+  });
+
+  it('accepts null commit emails while checking the privacy list', async () => {
+    const commit = makeCommit({
+      author: { name: 'Contributor', email: null },
+      committer: { name: 'Maintainer', email: null },
+    });
+    mocks.context.payload = makePayload({ commits: [commit] });
+    setInputs({ 'full-anon-users': 'another' });
+    const real = await vi.importActual<typeof import('../message.js')>('../message.js');
+    mocks.buildDiscordMessage.mockImplementationOnce(real.buildDiscordMessage);
+    await run();
+    expect(mocks.sendDiscordWebhook).toHaveBeenCalledOnce();
+  });
+
+  it('accepts an issue type without a color', async () => {
+    const payload = makeIssuePayload();
+    mocks.context.eventName = 'issues';
+    mocks.context.payload = {
+      ...payload,
+      issue: { ...payload.issue, type: { name: 'Task', color: null } },
+    };
+    await run();
+    expect(mocks.sendDiscordWebhook).toHaveBeenCalledOnce();
+  });
+
+  it('never requires a webhook for filtered bot events', async () => {
+    mocks.context.payload = makePayload({ sender: { login: 'automation[bot]', type: 'Bot' } });
+    mocks.getInput.mockImplementation((name, options) => {
+      if (name === 'webhook-url' && options?.required) throw new Error('Missing webhook');
+      return '';
+    });
+    await run();
+    expect(mocks.sendDiscordWebhook).not.toHaveBeenCalled();
+    expect(mocks.info).toHaveBeenCalledWith('Push sender is a bot; skipping.');
   });
 
   it('does not render or send when every commit is silent', async () => {

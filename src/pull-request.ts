@@ -7,6 +7,7 @@ import {
   formatBody,
   getLabelFilterReason,
   hasListedLabel,
+  hideTextUrls,
   isFirstTimeContributor,
   normalizeUsernames,
   resolveActivityAvatar,
@@ -221,10 +222,10 @@ function buildMetadata(
       : '';
   rows.push(`**Author:** ${author}${firstTime}`);
 
-  const headLabel = truncate(
-    pullRequest.head.label ?? pullRequest.head.ref,
-    BRANCH_LABEL_MAX_LENGTH,
-  );
+  const { label, ref } = pullRequest.head;
+  const owner = label?.split(':', 1)[0].toLowerCase();
+  const hideOwner = owner && (nameAnonUsers.includes(owner) || fullAnonUsers.includes(owner));
+  const headLabel = truncate(hideOwner ? ref : (label ?? ref), BRANCH_LABEL_MAX_LENGTH);
   rows.push(
     `**Branches:** ${formatInlineCode(headLabel)} → ${formatInlineCode(truncate(pullRequest.base.ref, BRANCH_LABEL_MAX_LENGTH))}`,
   );
@@ -387,6 +388,7 @@ export function buildPullRequestMessage(
         pullRequest.labels,
         options.labelColorPriority ?? [],
       );
+  if (hideLinks) hideTextUrls(components);
   enforceActivityTextBudget(components);
   const eventColors = options.eventColors ?? {};
   const eventColor =

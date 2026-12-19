@@ -219,6 +219,14 @@ describe('buildIssueMessage', () => {
     expect(eventMessage.components[0].accent_color).toBe(0x111111);
   });
 
+  it('masks bare web URLs in issue text when links are hidden', () => {
+    const payload = makePayload();
+    payload.issue.body = 'See https://github.com/example/project/issues/42 for context';
+    const text = textContents(buildIssueMessage(payload, { hideLinks: true })).join('\n');
+    expect(text).toContain('See … for context');
+    expect(text).not.toContain('github.com');
+  });
+
   it('supports compact, link-free cards', () => {
     const message = buildIssueMessage(makePayload(), {
       compactMode: true,

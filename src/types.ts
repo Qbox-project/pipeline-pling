@@ -1,6 +1,6 @@
 export interface GitHubUser {
   name: string;
-  email: string;
+  email: string | null;
   username?: string;
 }
 
@@ -107,7 +107,7 @@ export interface IssuesPayload {
     } | null;
     type?: {
       name: string;
-      color?: string;
+      color?: string | null;
     } | null;
     comments?: number;
   };
@@ -164,6 +164,7 @@ export interface BuildMessageOptions {
   compactMode?: boolean;
   nameAnonUsers?: string[];
   fullAnonUsers?: string[];
+  hidePushLinks?: boolean;
   maxCommits?: number;
   maxTextLength?: number;
   maxTitleLength?: number;
