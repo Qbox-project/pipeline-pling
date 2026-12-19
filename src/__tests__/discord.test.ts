@@ -236,6 +236,19 @@ describe('sendDiscordWebhook', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('clears even a thread embedded in the webhook URL on explicit reset', async () => {
+    fetchMock.mockResolvedValueOnce(makeResponse(200));
+    await sendDiscordWebhook({
+      webhookUrl: WEBHOOK_URL + '?thread_id=123&custom=kept',
+      message: makeMessage(),
+      threadId: 'NONE',
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.has('thread_id')).toBe(false);
+    expect(url.searchParams.get('custom')).toBe('kept');
+  });
+
   it('includes thread_id and required query params', async () => {
     fetchMock.mockResolvedValueOnce(makeResponse(200));
 

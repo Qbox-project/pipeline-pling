@@ -1,3 +1,4 @@
 --container-architecture linux/amd64
--P ubuntu-latest=catthehacker/ubuntu:act-latest
---use-gitignore=false
+-P ubuntu-latest=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+--container-daemon-socket -
+--pull=false

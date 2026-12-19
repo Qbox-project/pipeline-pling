@@ -68,9 +68,11 @@ All inputs are optional unless marked as required; `webhook-url` is the only req
 | `webhook-url` | Yes      | —       | Discord webhook URL used to send the notification. Store it as a GitHub secret. |
 | `thread-id`   | No       | —       | Discord forum thread ID to post into.                                           |
 | `pull-request-webhook-url` | No | `webhook-url` | Webhook override for pull request cards. |
-| `pull-request-thread-id` | No | `thread-id` | Thread override for pull request cards. |
+| `pull-request-thread-id` | No | `thread-id` | Thread override for pull request cards. Use `none` to clear the default. |
 | `issue-webhook-url` | No | `webhook-url` | Webhook override for issue cards. |
-| `issue-thread-id` | No | `thread-id` | Thread override for issue cards. |
+| `issue-thread-id` | No | `thread-id` | Thread override for issue cards. Use `none` to clear the default. |
+
+The action checks the required webhook URL after filtering. A skipped event, including a bot push with no webhook secret, can finish without sending anything.
 
 ### Filtering
 
@@ -99,6 +101,14 @@ The branch lists filter **pushes only**; they never suppress a pull request or i
 
 PR branch patterns are case-sensitive. `*` matches one path segment and `**` matches across segments. Label matching is case-insensitive and exact. Denylists win when both lists match.
 
+All label lists accept comma-separated names or a JSON array of strings. Use a quoted JSON array when a label contains a comma. This works for allowlists, denylists, color priority and redaction. A malformed JSON string array stops delivery. As a privacy precaution, `redact-labels` also matches the entire plain input as one label. For example, `Private, internal` redacts any of the three names `Private`, `internal` and `Private, internal`.
+
+```yaml
+with:
+  webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+  redact-labels: '["Private, internal", "security"]'
+```
+
 ### Appearance
 
 | Input               | Applies to | Default          | Description                                                                                                      |
@@ -108,12 +118,12 @@ PR branch patterns are case-sensitive. `*` matches one path segment and `**` mat
 | `use-sender-avatar` | All events | `true`           | Use the event sender's GitHub avatar as the webhook avatar.                                                      |
 | `use-repo-username` | All events | `true`           | Use the repository name as the webhook username. When the resolved name contains `clyde` (case-insensitive), Discord rejects it, so the action omits the username override and Discord keeps the name configured on the webhook. |
 | `repo-name`         | All events | Repository name  | Override the repository label and webhook username, up to Discord's 80-character limit. The same `clyde` rejection applies to this override. |
-| `hide-links`        | All events | `false`          | Remove generated GitHub links and all action buttons.                                                            |
+| `hide-links`        | All events | `false`          | Remove generated links and buttons and mask web URLs in card text. |
 | `compact-mode`      | All events | `false`          | Condense push commits and omit secondary PR/issue metadata and body excerpts.                                    |
 | `pull-request-details` | PRs | `body,labels,reviewers,assignees,stats` | Optional metadata rows on standard PR cards. |
 | `issue-details` | Issues | `body,type,labels,assignees,milestone` | Optional metadata rows on standard issue cards. |
 | `body-max-length` | PRs, issues | `320` | Maximum PR/issue body excerpt length from `0` to `1000`; `0` hides bodies. Measured before Markdown escaping and quote prefixes are applied. Out-of-range values are clamped. |
-| `pull-request-size-thresholds` | PRs | `100,500,1000` | Changed-line thresholds for S, M, L, and XL PR badges. |
+| `pull-request-size-thresholds` | PRs | `100,500,1000` | Three strictly increasing non-negative decimal integers. Missing entries or invalid numbers trigger a warning and restore the defaults. |
 | `highlight-first-time-contributors` | PRs, issues | `true` | Show a first-time-contributor badge from GitHub's author association. |
 | `event-colors` | PRs, issues | Semantic colors | State colors as `event.action=#RRGGBB`, separated by commas or newlines. |
 | `label-color-priority` | PRs, issues | — | Ordered labels whose GitHub color overrides the event color. |
@@ -133,7 +143,9 @@ For PRs and issues, color precedence is: first matching `label-color-priority` l
 | `full-anon-users` | All events  | —       | GitHub usernames whose commits, pull requests, or issues are fully redacted.                               |
 | `redact-labels`   | PRs, issues | —       | Fully redact a PR or issue carrying any listed label.                                                       |
 
-Username and privacy-label matching is case-insensitive and ignores empty entries. On PRs and issues, `name-anon-users` masks actors and authors while retaining the activity; `full-anon-users` fully redacts items created by a listed user. Label redaction removes the number, title, body, metadata, links, buttons, and label-derived color. GitHub-controlled content can never ping Discord users or roles.
+Username and privacy-label matching is case-insensitive and ignores empty entries. On PRs and issues, `name-anon-users` masks actors and authors. `full-anon-users` fully redacts items created by a listed user. Either list hides matching fork owners in the displayed branch label. Filtering still sees the full owner and branch. Label redaction removes the number, title, body, metadata, links, buttons, and label-derived color.
+
+Name masking operates on account fields, including bot logins. Contributors can still identify people in free text or branch names, and links can lead to public activity. Use full redaction or exclude the event when those details are sensitive.
 
 ## Common recipes
 
@@ -167,15 +179,16 @@ Dropping an event from `on:` disables it entirely, so keep `push:` listed unless
 
 ### Route activity to separate Discord destinations
 
-The base webhook and thread remain the fallback for pushes. Overrides can send PRs and issues elsewhere:
+The default thread applies even when you override the webhook. [Discord requires the thread to belong to the webhook’s channel](https://docs.discord.com/developers/resources/webhook#execute-webhook). Specify a new thread for a different forum or use `none` to post to an ordinary channel without a thread. Leaving the override blank keeps the default.
 
 ```yaml
 with:
   webhook-url: ${{ secrets.DISCORD_PUSH_WEBHOOK_URL }}
+  thread-id: ${{ vars.DISCORD_PUSH_THREAD_ID }}
   pull-request-webhook-url: ${{ secrets.DISCORD_PR_WEBHOOK_URL }}
   issue-webhook-url: ${{ secrets.DISCORD_ISSUE_WEBHOOK_URL }}
   pull-request-thread-id: ${{ vars.DISCORD_PR_THREAD_ID }}
-  issue-thread-id: ${{ vars.DISCORD_ISSUE_THREAD_ID }}
+  issue-thread-id: none
 ```
 
 ### Triage by label and color
@@ -287,9 +300,9 @@ with:
 - `full-anon-users` fully redacts commits authored, co-authored, or committed by a matching user.
 - If the push sender is on either anonymity list, their profile link is removed and an anonymous avatar is used when sender avatars are enabled.
 - If any commit is fully anonymous, branch and comparison links are removed so the notification cannot reveal the redacted commit indirectly.
-- A commit that is both silent and anonymous is omitted; silence takes precedence.
+- A commit that is both silent and anonymous is omitted. Its presence still suppresses the branch and comparison links for the whole push.
 
-### Hide every GitHub link
+### Hide links in a notification
 
 ```yaml
 with:
@@ -297,7 +310,7 @@ with:
   hide-links: true
 ```
 
-The notification keeps its text while removing all hyperlinks and every action button: **View changes** on pushes, **View pull request**, **Files changed** and **Checks** on pull requests, and **View issue** on issues.
+The action omits generated links and buttons. It replaces web addresses beginning with `http://`, `https://` or `www.` in card text with an ellipsis. Other text, including plain domain names, remains visible. To keep the default webhook avatar too, set `use-sender-avatar: false`.
 
 ### Condense commit lists
 
@@ -444,19 +457,23 @@ npm ci
 npm run check
 ```
 
-To exercise the included push fixtures against a real Discord webhook with [`act`](https://github.com/nektos/act), create `.secrets` from `.secrets.example`, add your webhook URL, and run:
+With Docker and [`act`](https://github.com/nektos/act) installed, run the push, PR and issue scenarios locally. The first run downloads the pinned Node image. The test containers run without networking and verify each outgoing request using a dummy webhook. No Discord secret is needed.
 
 ```bash
 npm run act:test
 ```
 
-The `.secrets` file is ignored by Git. Never commit a real webhook URL.
+Pass a scenario name to narrow the run, for example `npm run act:test -- issue-opened`. The runner stages only the action, its bundle and test configuration under `.act/`.
+
+To send real messages, create `.secrets` from `.secrets.example`, configure a dedicated test webhook and run `npm run act:test -- --live issue-opened`. Omitting the scenario name in live mode sends every fixture. Never commit a webhook URL.
 
 ### Releasing
 
-Publish a GitHub release with a tag that exactly matches the version in `package.json`, prefixed with `v` (for example, package version `1.5.0` uses tag `v1.5.0`). The release workflow validates the tag, runs all checks, builds the minified Node.js action bundle, commits the bundle to the release tag, and updates the floating major tag.
+1. Bump the package and lockfile version on the release branch. Use a version such as `1.5.1` or `1.6.0-rc.1`.
+2. In **Actions → Release → Run workflow**, select that branch and enter the matching tag, such as `v1.5.1`. The workflow runs all checks, builds and syntax-checks `dist/index.js`, then creates a tag pointing to the build commit and prepares a draft release. It refuses to overwrite a different build under an existing version tag.
+3. Review the draft, confirm the tag contains the bundle, and publish the draft in GitHub. Creating a tag directly from `main` would omit the bundle.
 
-This workflow intentionally moves the release tag to the generated build commit after the release is published, so it requires mutable GitHub releases. Before enabling immutable releases, change the process to build `dist/index.js` into the release commit before creating its tag.
+Publishing a stable release advances its floating major tag only if it is the highest published stable version in that series. Drafts, pre-releases, unpublished tags and older maintenance versions cannot displace it. The release workflow queues concurrent runs and only updates the major if its remote value has stayed unchanged. Version tags stay on the original build commit.
 
 ## Support
 

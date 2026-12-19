@@ -169,6 +169,18 @@ export function formatAccountList(
     .join(', ');
 }
 
+// Discord can linkify URLs in plain text even when we omit Markdown links.
+export function hideTextUrls(components: ContainerComponent['components']): void {
+  for (const component of components) {
+    if (component.type === 10) {
+      component.content = component.content.replace(
+        /(?:https?:\/\/|\bwww\.)[^\s<>\x60]+/gi,
+        '…',
+      );
+    }
+  }
+}
+
 export function enforceActivityTextBudget(
   components: ContainerComponent['components'],
   maxTextLength: number = DEFAULT_MAX_TEXT_LENGTH,

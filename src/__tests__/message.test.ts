@@ -392,6 +392,17 @@ describe('isBranchNotificationAllowed', () => {
 });
 
 describe('isCommitFullyAnonymous', () => {
+  it('matches bot logins for privacy independently of profile links', () => {
+    const author = {
+      name: 'Automation',
+      username: 'Dependabot[bot]',
+      email: '123+dependabot[bot]@users.noreply.github.com',
+    };
+    expect(resolveUsername(author)).toBeUndefined();
+    expect(isCommitFullyAnonymous(makeCommit({ author }), '!anon', ['dependabot[bot]'])).toBe(true);
+    expect(formatGitHubUser({ ...author, username: undefined }, ['dependabot[bot]'])).toBe('Anonymous');
+  });
+
   it('treats keyword commits as fully anonymous', () => {
     expect(
       isCommitFullyAnonymous(
@@ -922,6 +933,20 @@ Co-authored-by: Jane Doe <123456+janedoe@users.noreply.github.com>`,
     const header = getHeaderContent(message);
 
     expect(header).toContain('``Project` **admin**/main``');
+  });
+
+  it('removes web URLs from commit titles, bodies and contributor names with hide-links', () => {
+    const payload = makePayload({
+      commits: [makeCommit({
+        message: 'docs https://example.com/note (#21)\n\nVisit www.example.com for details',
+        author: { name: 'Author HTTP://example.com', email: null },
+      })],
+    });
+    const hidden = getCommitContent(buildDiscordMessage(payload, { hideLinks: true }));
+    expect(hidden).not.toContain('example.com');
+    expect(hidden).toContain('(#21)');
+    expect(hidden).toContain('for details');
+    expect(getCommitContent(buildDiscordMessage(payload))).toContain('https://example.com/note');
   });
 
   it('omits hyperlinks when hideLinks is true', () => {

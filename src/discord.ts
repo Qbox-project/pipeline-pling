@@ -71,7 +71,9 @@ export async function sendDiscordWebhook(
   url.searchParams.set('with_components', 'true');
   url.searchParams.set('wait', 'true');
 
-  if (options.threadId) {
+  if (options.threadId?.toLowerCase() === 'none') {
+    url.searchParams.delete('thread_id');
+  } else if (options.threadId) {
     url.searchParams.set('thread_id', options.threadId);
   }
 

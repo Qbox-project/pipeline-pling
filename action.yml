@@ -7,7 +7,7 @@ branding:
 
 inputs:
   webhook-url:
-    description: Default Discord webhook URL used to send notifications.
+    description: Default Discord webhook URL. Required when sending a notification.
     required: true
   thread-id:
     description: Default Discord forum thread ID to post into.
@@ -16,13 +16,13 @@ inputs:
     description: Discord webhook URL override for pull request notifications.
     required: false
   pull-request-thread-id:
-    description: Discord thread ID override for pull request notifications.
+    description: Discord thread ID for pull requests. Set to none to clear the default thread.
     required: false
   issue-webhook-url:
     description: Discord webhook URL override for issue notifications.
     required: false
   issue-thread-id:
-    description: Discord thread ID override for issue notifications.
+    description: Discord thread ID for issues. Set to none to clear the default thread.
     required: false
   skip-bots:
     description: Skip activity performed by bot accounts.
@@ -67,16 +67,16 @@ inputs:
     description: Comma-separated source branch patterns to exclude for pull requests.
     required: false
   pull-request-label-allowlist:
-    description: Require at least one of these comma-separated pull request labels.
+    description: Require a matching PR label from a comma-separated list or JSON string array.
     required: false
   pull-request-label-denylist:
-    description: Skip pull requests with any of these comma-separated labels.
+    description: Skip PRs matching labels in a comma-separated list or JSON string array.
     required: false
   issue-label-allowlist:
-    description: Require at least one of these comma-separated issue labels.
+    description: Require a matching issue label from a comma-separated list or JSON string array.
     required: false
   issue-label-denylist:
-    description: Skip issues with any of these comma-separated labels.
+    description: Skip issues matching labels in a comma-separated list or JSON string array.
     required: false
   pull-request-details:
     description: Comma-separated pull request card details to show.
@@ -91,7 +91,7 @@ inputs:
     required: false
     default: "320"
   pull-request-size-thresholds:
-    description: Three ascending changed-line thresholds for S, M, L, and XL pull request badges.
+    description: Three strictly increasing non-negative decimal integers for S, M, L, and XL pull request badges.
     required: false
     default: 100,500,1000
   highlight-first-time-contributors:
@@ -102,13 +102,13 @@ inputs:
     description: Per-state activity colors as event.action=#RRGGBB entries separated by commas or newlines.
     required: false
   label-color-priority:
-    description: Ordered labels whose GitHub color takes priority for pull request and issue cards.
+    description: Ordered label colors for PRs and issues. Accepts a comma-separated list or JSON string array.
     required: false
   redact-labels:
-    description: Fully redact pull requests and issues carrying any of these labels.
+    description: Redact PRs and issues matching labels in a comma-separated list or JSON string array.
     required: false
   accent-color:
-    description: Fallback Discord accent color as #RRGGBB or RRGGBB; branch, label, and event colors take priority.
+    description: "Fallback Discord accent color as #RRGGBB or RRGGBB. Branch, label, and event colors take priority."
     required: false
   use-sender-avatar:
     description: Use the event sender's GitHub avatar as the webhook avatar.
@@ -122,7 +122,7 @@ inputs:
     description: Override the repository label and webhook username.
     required: false
   hide-links:
-    description: Remove GitHub links and action buttons from notifications.
+    description: Omit generated links and buttons and mask HTTP, HTTPS and www URLs in card text.
     required: false
     default: "false"
   compact-mode:

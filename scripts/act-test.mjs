@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const live = args.includes("--live");
 const secretsFile = join(rootDir, ".secrets");
+const varsFile = join(rootDir, ".vars");
 // These workflows deliberately live outside .github/workflows so GitHub never
 // registers them. act is always given an explicit path, so it does not care.
 const workflowsDir = join(rootDir, "scripts", "act-workflows");
@@ -124,8 +127,7 @@ const scenarios = [
 ];
 
 function fail(message) {
-  console.error(`\nact:test failed: ${message}\n`);
-  process.exit(1);
+  throw new Error(`act:test failed: ${message}`);
 }
 
 function selectScenarios(filters) {
@@ -150,7 +152,7 @@ function selectScenarios(filters) {
   return selected;
 }
 
-function runAct(scenario) {
+function runAct(scenario, workspace) {
   const workflowFile = join(workflowsDir, scenario.workflow);
   const fixturePath = join(fixturesDir, scenario.fixture);
 
@@ -167,13 +169,19 @@ function runAct(scenario) {
       workflowFile,
       "--eventpath",
       fixturePath,
-      "--secret-file",
-      secretsFile,
-      "--use-gitignore=false",
+      "--rm",
+      ...(live
+        ? ["--secret-file", secretsFile, ...(existsSync(varsFile) ? ["--var-file", varsFile] : [])]
+        : [
+            "--network", "none",
+            "--secret", "DISCORD_WEBHOOK_URL=https://discord.invalid/test",
+            "--env", "NODE_OPTIONS=--import=./offline-webhook.mjs",
+          ]),
     ],
     {
-      cwd: rootDir,
-      stdio: "inherit",
+      cwd: workspace,
+      stdio: live ? "inherit" : "pipe",
+      encoding: "utf8",
     },
   );
 
@@ -183,14 +191,21 @@ function runAct(scenario) {
     );
   }
 
+  if (!live) {
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+  }
   if (result.status !== 0) {
     fail(`act exited with status ${result.status} for scenario "${scenario.label}"`);
+  }
+  if (!live && !(result.stdout + result.stderr).includes("Verified offline webhook request.")) {
+    fail(`no webhook request verified for scenario "${scenario.label}"`);
   }
 
   console.log(`\n=== passed: ${scenario.label} ===\n`);
 }
 
-if (!existsSync(secretsFile)) {
+if (live && !existsSync(secretsFile)) {
   fail(
     [
       "missing .secrets file.",
@@ -202,7 +217,7 @@ if (!existsSync(secretsFile)) {
   );
 }
 
-const selectedScenarios = selectScenarios(process.argv.slice(2));
+const selectedScenarios = selectScenarios(args.filter((arg) => arg !== "--live"));
 
 for (const scenario of selectedScenarios) {
   const workflowFile = join(workflowsDir, scenario.workflow);
@@ -218,15 +233,7 @@ for (const scenario of selectedScenarios) {
 }
 
 console.log("Building dist...");
-const buildResult = spawnSync(
-  process.platform === "win32" ? "npm.cmd" : "npm",
-  ["run", "build"],
-  {
-    cwd: rootDir,
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  },
-);
+const buildResult = spawnSync("npm run build", { cwd: rootDir, stdio: "inherit", shell: true });
 
 if (buildResult.error) {
   fail(`could not run npm run build (${buildResult.error.message})`);
@@ -236,15 +243,30 @@ if (buildResult.status !== 0) {
   fail(`npm run build exited with status ${buildResult.status}`);
 }
 
-console.log("Running Discord workflow scenarios locally with act...");
-console.log(`Secrets: ${secretsFile}`);
+console.log(live ? "Sending live Discord notifications." : "Checking webhook requests offline.");
 console.log(`Scenarios (${selectedScenarios.length}):`);
 for (const scenario of selectedScenarios) {
   console.log(`  - ${scenario.label}: ${scenario.description}`);
 }
 
-for (const scenario of selectedScenarios) {
-  runAct(scenario);
+// act copies the checkout into a container. Stage only the runnable action
+// and the test configuration, keeping credentials and the Git directory out.
+const stagingDir = join(rootDir, ".act");
+mkdirSync(stagingDir, { recursive: true });
+const workspace = mkdtempSync(join(stagingDir, "run-"));
+try {
+  mkdirSync(join(workspace, "dist"));
+  for (const file of [".actrc", "action.yml", "dist/index.js"]) {
+    copyFileSync(join(rootDir, file), join(workspace, file));
+  }
+  if (!live) {
+    copyFileSync(join(rootDir, "scripts/offline-webhook.mjs"), join(workspace, "offline-webhook.mjs"));
+  }
+  for (const scenario of selectedScenarios) {
+    runAct(scenario, workspace);
+  }
+} finally {
+  rmSync(workspace, { recursive: true, force: true });
 }
 
 console.log("All act scenarios passed.");

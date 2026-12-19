@@ -7,6 +7,7 @@ import {
   formatBody,
   getLabelFilterReason,
   hasListedLabel,
+  hideTextUrls,
   isFirstTimeContributor,
   normalizeUsernames,
   resolveActivityAvatar,
@@ -272,6 +273,7 @@ export function buildIssueMessage(
         issue.labels,
         options.labelColorPriority ?? [],
       );
+  if (hideLinks) hideTextUrls(components);
   enforceActivityTextBudget(components);
   const eventColors = options.eventColors ?? {};
   const colorKey = getIssueColorKey(payload);
